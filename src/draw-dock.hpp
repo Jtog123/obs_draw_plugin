@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QColor>
+#include <QList>
 #include <QString>
 #include <QWidget>
 
@@ -46,6 +47,7 @@ public:
 
 private:
 	void chooseColor();
+	void syncPresetSelection(int thickness);
 
 	Callbacks callbacks_;
 	DockState state_;
@@ -53,12 +55,17 @@ private:
 	QButtonGroup *toolGroup_ = nullptr;
 	QToolButton *penButton_ = nullptr;
 	QToolButton *highlighterButton_ = nullptr;
+	QToolButton *arrowButton_ = nullptr;
 	QToolButton *eraserButton_ = nullptr;
 	QPushButton *colorButton_ = nullptr;
+
+	QButtonGroup *presetGroup_ = nullptr;
+	QList<QToolButton *> presetButtons_;
 	QSpinBox *thicknessSpin_ = nullptr;
-	QPushButton *undoButton_ = nullptr;
-	QPushButton *redoButton_ = nullptr;
-	QPushButton *clearButton_ = nullptr;
+
+	QToolButton *undoButton_ = nullptr;
+	QToolButton *redoButton_ = nullptr;
+	QToolButton *clearButton_ = nullptr;
 	QToolButton *drawModeButton_ = nullptr;
 };
 

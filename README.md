@@ -8,11 +8,13 @@ Built from scratch as a minimal, reliable alternative to OBS Draw Dock, with ope
 
 - **Draw directly over the OBS preview.** Input is captured app-wide over the preview widget and mapped to OBS canvas coordinates (1920×1080 or whatever canvas is configured). Strokes stay aligned when the OBS window/preview is resized.
 - **Rendered in OBS output.** Strokes are drawn by a native libobs custom-draw source (`obs-draw-source`) added to the scene, not painted on the preview UI.
-- **Tools:** Pen, Highlighter (35% alpha), Eraser (geometrically removes/splits parts of strokes), Clear.
-- **Style:** Color picker, thickness 1–100 canvas pixels.
-- **Undo/redo:** operation history for draw, erase, and clear; consecutive undo/redo; new edits discard redo history; clear and erase are undoable.
+- **Tools:** Pen, Highlighter (50% alpha, starts as a 16 px yellow marker), Arrow (drag start → tip for reaction-style pointing), Eraser (removes/splits strokes; starts at 24 px), Clear.
+- **Quick size presets:** one-click 2 / 4 / 8 / 16 / 24 / 40 px buttons plus the exact 1–100 px spin box. Pen, Highlighter, Arrow, and Eraser each remember their own size, and Pen/Highlighter/Arrow remember their own color. Defaults: Pen 4 px red, Highlighter 16 px yellow, Arrow 4 px red, Eraser 24 px.
+- **Size-accurate cursor ring:** while drawing mode is on, the cursor over the preview shows the current brush/eraser diameter and color.
+- **Undo/redo:** operation history for draw, arrow, erase, and clear; consecutive undo/redo; new edits discard redo history; clear and erase are undoable.
 - **Reliable macOS shortcuts:** Cmd+Z, Cmd+Shift+Z, plus configurable OBS hotkeys (Clear has no default binding). Works regardless of which OBS widget has focus, and survives closing the dock.
 - **Tablet/pen input:** handles Qt tablet events (`QTabletEvent`) from Wacom/Intuos-style devices in addition to mouse input; the eraser end of a pen selects the Eraser tool for that stroke.
+- **Settings persistence:** tool sizes and colors are saved per OBS profile under `[OBSDraw]` in the profile config and restored on restart. Drawing history is still never persisted.
 - **No interference when drawing is off:** input filter ignores all events while Drawing mode is off.
 
 ## Requirements
@@ -65,14 +67,16 @@ obs-draw.plugin/
 2. Open **Docks → OBS Draw** from the menu bar. The dock is a floating window; dock it or move it away from the preview.
 3. Drawing mode is **on** by default: draw with the mouse or tablet pen directly over the OBS preview.
 4. Use the dock controls:
-   - **Pen** / **Highlighter** / **Eraser** tool buttons.
-   - **Color** opens the system color picker.
-   - **Size** sets stroke thickness in canvas pixels.
+   - **Pen** / **Highlighter** / **Arrow** / **Eraser** tool buttons. Each tool keeps its own size (and Pen/Highlighter/Arrow their own color).
+   - **Color** opens the system color picker for the active drawing tool (disabled for Eraser).
+   - **Size** quick presets **2 / 4 / 8 / 16 / 24 / 40** set the active tool's thickness in one click; the spin box sets any exact value 1–100 px.
    - **Undo**, **Redo**, **Clear** (also available as keyboard shortcuts).
-   - **Drawing: On/Off** toggles input capture. When off, OBS behaves normally.
+   - **Draw: On/Off** toggles input capture. When off, OBS behaves normally.
 5. Close the dock from its close button or **Docks → OBS Draw**; shortcuts continue to work while OBS is active and the dock can be reopened from the Docks menu.
 
 The overlay source (`OBS Draw Overlay`) is added to scenes only while there are drawings or a stroke is in progress. When all drawings are gone and no gesture is active, it is removed from scenes again; stale restored overlay items from previous runs are cleaned up on startup.
+
+**Conflict note:** if the older Exeldro "Draw" / OBS Draw Dock plugin is also installed, its floating dock window can overlap this toolbar and intercept clicks intended for Highlighter/Arrow/Eraser. Disable or remove that plugin when using OBS Draw (in this workspace its bundle was renamed to `draw-dock.disabled` in the OBS plugins directory).
 
 ## Architecture
 
@@ -88,7 +92,8 @@ Three separated components:
 
 - `Stroke`: tool, packed color (`0xAABBGGRR`), thickness, opacity, points (`x`, `y`, `pressure`).
 - `Operation`: name plus `before`/`after` stroke snapshots for draw, erase, and clear. `DrawingEngine` keeps an applied-operation index; undo restores `before`, redo restores `after`, and a new operation truncates the redo tail.
-- Eraser: each eraser segment is a capsule; `eraseStrokesAlongCapsule` removes intervals inside the capsule from every stroke polyline and splits strokes into separate pieces where only part was erased. Erase gestures apply live per segment and commit a single undoable operation on release (no-op if nothing was touched).
+- Eraser: each eraser segment is a capsule; `eraseStrokesAlongCapsule` removes intervals inside the capsule from every freehand stroke polyline and splits strokes into separate pieces where only part was erased. Arrows are atomic annotations: touching an arrow with the eraser removes the whole arrow. Erase gestures apply live per segment and commit a single undoable operation on release (no-op if nothing was touched).
+- Arrow: a two-point `Stroke`; while dragging, the endpoint is updated in place, and on release the renderer draws a shaft ribbon plus a proportional arrow head. A click without drag is discarded instead of creating an invisible stroke.
 
 ### Rendering notes
 
@@ -104,9 +109,10 @@ See [docs/KEYBOARD_SHORTCUTS.md](docs/KEYBOARD_SHORTCUTS.md) for defaults, regis
 ## Known limitations / scope
 
 - Initial release targets macOS only. Core drawing engine and history are platform-independent; the input layer uses Qt and the OBS integration uses the OBS frontend API.
-- Drawings are not persisted across OBS restarts.
+- Drawings are not persisted across OBS restarts. Per-tool sizes and colors are persisted per profile (`[OBSDraw]` in the profile config); if the profile config has no `[OBSDraw]` entries, the built-in defaults above are used.
 - Pen pressure is stored on points but does not modulate thickness (thickness is set from the Size control).
 - Changing the base canvas resolution in OBS Settings does not rescale existing strokes; window/preview resizing and output scaling are handled.
+- The arrow head scales with stroke thickness (fixed proportions); very short arrows shrink their head to fit.
 - Physical Intuos Pro hardware and live streaming were not exercised in this environment (see test checklist); tablet input uses Qt's `QTabletEvent` path and is also covered by mouse event handling for devices that emit mouse events.
 - Clear has no default shortcut; bind it in OBS **Settings → Hotkeys**.
 

@@ -248,6 +248,44 @@ void testHighlighterAndColorProperties()
 	}
 }
 
+void testArrowTool()
+{
+	DrawingEngine engine;
+	engine.beginStroke(Tool::Arrow, 0xFFFF0000u, 4.0f, 1.0f, 10.0f, 10.0f);
+	engine.moveActiveEndpoint(50.0f, 30.0f);
+	engine.moveActiveEndpoint(100.0f, 50.0f);
+	CHECK(engine.endStroke());
+	CHECK(engine.strokeCount() == 1);
+	auto strokes = engine.copyStrokes();
+	CHECK(strokes.size() == 1);
+	if (!strokes.empty()) {
+		CHECK(strokes[0].tool == Tool::Arrow);
+		CHECK(strokes[0].points.size() == 2);
+		CHECK_NEAR(strokes[0].points[0].x, 10.0f, 1e-4);
+		CHECK_NEAR(strokes[0].points[1].x, 100.0f, 1e-4);
+		CHECK_NEAR(strokes[0].points[1].y, 50.0f, 1e-4);
+	}
+
+	/* A click without drag must not create an invisible arrow. */
+	engine.beginStroke(Tool::Arrow, 0xFFFF0000u, 4.0f, 1.0f, 20.0f, 20.0f);
+	CHECK(!engine.endStroke());
+	CHECK(engine.strokeCount() == 1);
+
+	/* Erasing any part of an arrow removes the whole arrow. */
+	Stroke arrow;
+	arrow.tool = Tool::Arrow;
+	arrow.thickness = 4.0f;
+	arrow.points = {Point{0.0f, 0.0f, 1.0f}, Point{100.0f, 0.0f, 1.0f}};
+	bool changed = false;
+	auto result = eraseStrokesAlongCapsule({arrow}, Point{50.0f, 0.0f, 1.0f}, Point{50.0f, 0.0f, 1.0f}, 5.0f, &changed);
+	CHECK(changed);
+	CHECK(result.empty());
+	changed = false;
+	result = eraseStrokesAlongCapsule({arrow}, Point{50.0f, 200.0f, 1.0f}, Point{50.0f, 220.0f, 1.0f}, 5.0f, &changed);
+	CHECK(!changed);
+	CHECK(result.size() == 1);
+}
+
 } // namespace
 
 int main()
@@ -259,6 +297,7 @@ int main()
 	testEraseSegmentAndUndo();
 	testEraseDotAndUndo();
 	testHighlighterAndColorProperties();
+	testArrowTool();
 
 	if (g_failures == 0) {
 		std::printf("All drawing engine tests passed.\n");

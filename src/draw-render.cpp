@@ -49,6 +49,54 @@ void appendDisc(std::vector<vec3> &positions, std::vector<uint32_t> &colors, flo
 	}
 }
 
+void appendArrowGeometry(const Stroke &stroke, std::vector<vec3> &positions, std::vector<uint32_t> &colors)
+{
+	if (stroke.points.size() < 2)
+		return;
+	const Point &a = stroke.points.front();
+	const Point &b = stroke.points.back();
+	float dx = b.x - a.x;
+	float dy = b.y - a.y;
+	float len = std::sqrt(dx * dx + dy * dy);
+	if (len < 1.5f)
+		return;
+
+	const uint32_t color = applyOpacity(stroke.color, stroke.opacity);
+	const float ux = dx / len;
+	const float uy = dy / len;
+	const float nx = -uy;
+	const float ny = ux;
+	const float halfWidth = std::max(stroke.thickness * 0.5f, 0.75f);
+
+	float headLen = std::min(len * 0.55f, std::max(stroke.thickness * 4.0f, 14.0f));
+	headLen = std::max(headLen, 2.0f);
+	float headHalfWidth = std::max(headLen * 0.55f, halfWidth * 2.0f);
+
+	float baseX = b.x - ux * headLen;
+	float baseY = b.y - uy * headLen;
+
+	/* Shaft quad. */
+	float aLx = a.x + nx * halfWidth, aLy = a.y + ny * halfWidth;
+	float aRx = a.x - nx * halfWidth, aRy = a.y - ny * halfWidth;
+	float bLx = baseX + nx * halfWidth, bLy = baseY + ny * halfWidth;
+	float bRx = baseX - nx * halfWidth, bRy = baseY - ny * halfWidth;
+
+	appendVertex(positions, colors, aLx, aLy, color);
+	appendVertex(positions, colors, aRx, aRy, color);
+	appendVertex(positions, colors, bLx, bLy, color);
+
+	appendVertex(positions, colors, aRx, aRy, color);
+	appendVertex(positions, colors, bRx, bRy, color);
+	appendVertex(positions, colors, bLx, bLy, color);
+
+	/* Arrow head triangle. */
+	float hLx = baseX + nx * headHalfWidth, hLy = baseY + ny * headHalfWidth;
+	float hRx = baseX - nx * headHalfWidth, hRy = baseY - ny * headHalfWidth;
+	appendVertex(positions, colors, b.x, b.y, color);
+	appendVertex(positions, colors, hLx, hLy, color);
+	appendVertex(positions, colors, hRx, hRy, color);
+}
+
 struct Offset {
 	float lx = 0.0f, ly = 0.0f;
 	float rx = 0.0f, ry = 0.0f;
@@ -63,6 +111,11 @@ void buildStrokeGeometry(const Stroke &stroke, std::vector<vec3> &positions, std
 {
 	if (stroke.points.empty() || stroke.tool == Tool::Eraser)
 		return;
+
+	if (stroke.tool == Tool::Arrow) {
+		appendArrowGeometry(stroke, positions, colors);
+		return;
+	}
 
 	const uint32_t color = applyOpacity(stroke.color, stroke.opacity);
 	const float halfWidth = std::max(stroke.thickness * 0.5f, 0.25f);

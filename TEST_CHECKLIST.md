@@ -80,3 +80,27 @@ Automation: synthetic mouse/pen events posted to the OBS window (Accessibility-t
 | Plugin loads after restarting OBS | ✅ | Multiple restarts; loaded each time. |
 | Tablet / Intuos Pro pen input | ⚠️ | Code path implemented: `QTabletEvent` press/move/release handled in `DrawInputFilter`, pressure stored, pen eraser end maps to Eraser tool; synthetic mouse events verified end-to-end. No physical Intuos Pro hardware available in this environment. |
 | Clean build from source | ✅ | `./scripts/fetch-deps.sh` dependencies present; `./scripts/install.sh` builds, packages, and signs; `cmake --build build` reproducible. |
+
+## Feature update — highlighter/eraser usability, presets, arrow, per-tool settings
+
+Follow-up changes after first-round feedback from testing in OBS:
+
+- Highlighter now uses a 16 px yellow default at 50% opacity (was 4 px red at 35%).
+- Eraser now uses a 24 px default diameter (radius 12 canvas px; was radius 2) and has no color control.
+- Quick size preset row (2 / 4 / 8 / 16 / 24 / 40 px) plus exact spin box; each tool remembers its own size/color.
+- Arrow tool added for pointing at claims/prices/text in ads and websites.
+- Size-accurate cursor ring over the preview for pen/highlighter/arrow/eraser.
+- Tool sizes/colors persist per OBS profile in `[OBSDraw]` of the profile config; drawing history still does not persist.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Highlighter tool usable out of the box | ✅ | Selected Highlighter: dock showed size 16, preset `16` checked, Color `#ffd600`. Recorded frame had yellow highlighter pixels with sample `rgb(125,105,1)` (≈50% of 255,214,0) and bbox matching logged canvas coords with 16 px thickness. |
+| Eraser tool usable out of the box | ✅ | Selected Eraser: dock showed size 24, Color disabled (`Eraser does not use a color`). Single click on a pen stroke log: `press ... tool=eraser`, `release -> committed (strokes=3 ...)`; recorded frame gap `x=287..312` (~25 px); `Cmd+Z` restored the original stroke (`strokes=2`). |
+| Quick pen size presets | ✅ | With Highlighter active clicked preset `8` → spin `8`, preset `8` checked. Switched to Pen → spin showed Pen's own `4`; clicked preset `8` → Pen spin `8`. |
+| Tool-specific defaults and colors | ✅ | Pen red 4, Highlighter yellow 16, Arrow red 4, Eraser 24; switching tools updates dock size/color and cursor state. |
+| Arrow tool rendering | ✅ | Dragged arrow from logged canvas `(74.1,332.3)` to `(523.2,399.7)`: log `tool=arrow`, committed. Recorded frame bbox `(74,330)–(521,404)`, shaft span 4 px at x=150/300, arrow-head span up to 16 px at base x=508. `Cmd+Z` removed the arrow. |
+| Arrow single click ignored | ✅ | Unit test `testArrowTool`: `beginStroke(Arrow)` + `endStroke()` returns false and adds no stroke. |
+| Erasing an arrow removes whole arrow | ✅ | Unit test `testArrowTool`: erasing midpoint of arrow removes it; distant eraser leaves it intact. |
+| Tool settings persist across OBS restart | ✅ | Changed Pen size to 8; profile config saved `[OBSDraw] PenSize=8 HighlighterSize=8 ArrowSize=4 EraserSize=24` with colors. Restarted OBS and reopened dock: Pen size showed `8` with preset `8` checked. Clean restart/exit logged `Number of memory leaks: 0`. Test settings/scene artifacts were removed afterward. |
+| Size-accurate cursor ring | ⚠️ | Implemented in `DrawInputFilter::updateCursorForPosition` with per-tool diameter/color/eraser ring; synthetic mouse moves over the preview exercised the code with no crashes. Ring pixels were not captured because this environment lacks macOS screen-recording permission for `screencapture`. |
+| Dock controls visible at compact width | ✅ | Final dock is 333×135 (3 rows). Accessibility dump confirmed all controls visible: Pen, Highlighter, Arrow, Eraser, Color, Size label, presets 2/4/8/16/24/40, spin box, Undo/Redo/Clear, Draw: On. |

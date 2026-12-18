@@ -5,6 +5,8 @@
 #include <QKeyEvent>
 #include <QMainWindow>
 #include <QMouseEvent>
+#include <QPainter>
+#include <QPixmap>
 #include <QPointingDevice>
 #include <QRegularExpression>
 #include <QScrollBar>
@@ -208,8 +210,10 @@ DrawInputFilter::DrawInputFilter(QMainWindow *mainWindow, DrawInputTarget *targe
 
 bool DrawInputFilter::eventFilter(QObject *, QEvent *event)
 {
-	if (!target_ || !target_->drawingModeEnabled())
+	if (!target_ || !target_->drawingModeEnabled()) {
+		resetCursor();
 		return false;
+	}
 
 	switch (event->type()) {
 	case QEvent::MouseButtonPress:
@@ -223,9 +227,11 @@ bool DrawInputFilter::eventFilter(QObject *, QEvent *event)
 	}
 	case QEvent::MouseMove: {
 		auto *mouse = static_cast<QMouseEvent *>(event);
-		if (!active_ || activeIsTablet_)
-			return active_;
-		return handleMove(mouse->globalPosition(), 1.0f);
+		if (active_ && !activeIsTablet_)
+			return handleMove(mouse->globalPosition(), 1.0f);
+		if (!active_)
+			updateCursorForPosition(mouse->globalPosition());
+		return active_;
 	}
 	case QEvent::MouseButtonRelease: {
 		auto *mouse = static_cast<QMouseEvent *>(event);
@@ -246,9 +252,11 @@ bool DrawInputFilter::eventFilter(QObject *, QEvent *event)
 	}
 	case QEvent::TabletMove: {
 		auto *tablet = static_cast<QTabletEvent *>(event);
-		if (!active_ || !activeIsTablet_)
-			return false;
-		return handleMove(tablet->globalPosition(), (float)tablet->pressure());
+		if (active_ && activeIsTablet_)
+			return handleMove(tablet->globalPosition(), (float)tablet->pressure());
+		if (!active_)
+			updateCursorForPosition(tablet->globalPosition());
+		return active_;
 	}
 	case QEvent::TabletRelease: {
 		if (!active_ || !activeIsTablet_)
@@ -258,6 +266,109 @@ bool DrawInputFilter::eventFilter(QObject *, QEvent *event)
 	default:
 		return false;
 	}
+}
+
+void DrawInputFilter::resetCursor()
+{
+	if (cursorSaved_ && cursorWidget_)
+		cursorWidget_->setCursor(savedCursor_);
+	cursorSaved_ = false;
+	cursorWidget_ = nullptr;
+	lastCursorKey_ = -1;
+}
+
+void DrawInputFilter::refreshCursor()
+{
+	if (!target_ || !target_->drawingModeEnabled()) {
+		resetCursor();
+		return;
+	}
+	mapper_.refresh();
+	updateCursorForPosition(QCursor::pos());
+}
+
+void DrawInputFilter::updateCursorForPosition(const QPointF &globalPos)
+{
+	if (!target_ || !target_->drawingModeEnabled()) {
+		resetCursor();
+		return;
+	}
+
+	mapper_.refresh();
+	QWidget *preview = mapper_.previewWidget();
+	if (!preview) {
+		resetCursor();
+		return;
+	}
+
+	QPointF local = preview->mapFromGlobal(globalPos);
+	QRectF previewRect(0.0, 0.0, (double)preview->width(), (double)preview->height());
+	if (!previewRect.contains(local)) {
+		resetCursor();
+		return;
+	}
+
+	PreviewMapper::Mapping mapping = mapper_.computeMapping();
+	if (!mapping.valid || mapping.previewScale <= 0.0f) {
+		resetCursor();
+		return;
+	}
+
+	const Tool tool = target_->cursorTool();
+	const QColor color = target_->cursorColor();
+	const int thickness = std::max(1, target_->cursorThickness());
+	const float dpr = std::max(mapper_.devicePixelRatio(), 0.5f);
+	float screenDiameter = (float)thickness * mapping.previewScale / dpr;
+	screenDiameter = std::clamp(screenDiameter, 4.0f, 96.0f);
+
+	qint64 key = ((qint64)(int)tool << 40) ^ ((qint64)color.rgba() << 8) ^ (qint64)thickness;
+	key ^= (qint64)std::lround(screenDiameter * 2.0f);
+	if (cursorSaved_ && cursorWidget_ == preview && key == lastCursorKey_)
+		return;
+
+	if (cursorSaved_ && cursorWidget_ && cursorWidget_ != preview)
+		resetCursor();
+	if (!cursorSaved_) {
+		savedCursor_ = preview->cursor();
+		cursorSaved_ = true;
+	}
+
+	const int logicalSize = std::clamp((int)std::ceil(screenDiameter) + 8, 12, 112);
+	QPixmap pixmap(logicalSize, logicalSize);
+	pixmap.fill(Qt::transparent);
+
+	QPainter painter(&pixmap);
+	painter.setRenderHint(QPainter::Antialiasing, true);
+
+	const bool eraser = tool == Tool::Eraser;
+	const bool highlighter = tool == Tool::Highlighter;
+	const QRectF ringRect((logicalSize - screenDiameter) * 0.5, (logicalSize - screenDiameter) * 0.5,
+			      screenDiameter, screenDiameter);
+
+	QColor fillColor = eraser ? QColor(255, 255, 255) : color;
+	fillColor.setAlpha(eraser ? 45 : (highlighter ? 65 : 95));
+	QColor ringColor = eraser ? QColor(255, 255, 255, 230) : color;
+	if (!eraser)
+		ringColor.setAlpha(230);
+
+	painter.setBrush(fillColor);
+	painter.setPen(QPen(QColor(0, 0, 0, 170), 2.0));
+	painter.drawEllipse(ringRect);
+	painter.setBrush(Qt::NoBrush);
+	painter.setPen(QPen(ringColor, 1.0));
+	painter.drawEllipse(ringRect);
+	if (!eraser) {
+		painter.setPen(Qt::NoPen);
+		painter.setBrush(color);
+		const double dot = std::clamp(screenDiameter * 0.08, 0.75, 2.0);
+		painter.drawEllipse(QPointF(logicalSize * 0.5, logicalSize * 0.5), dot, dot);
+	}
+	painter.end();
+
+	const int hot = logicalSize / 2;
+	cursorWidget_ = preview;
+	preview->setCursor(QCursor(pixmap, hot, hot));
+	lastCursorKey_ = key;
 }
 
 bool DrawInputFilter::handlePress(const QPointF &globalPos, float pressure, bool penEraser, bool isTablet)

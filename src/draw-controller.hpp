@@ -49,6 +49,9 @@ public:
 	void inputPress(float x, float y, float pressure, bool penEraser) override;
 	void inputMove(float x, float y, float pressure) override;
 	void inputRelease() override;
+	Tool cursorTool() const override;
+	QColor cursorColor() const override;
+	int cursorThickness() const override;
 
 	bool eventFilter(QObject *watched, QEvent *event) override;
 
@@ -71,6 +74,12 @@ private:
 	void syncSourceToScenes(bool forceRemove);
 	void refreshDock();
 	void notifyContentChanged();
+	void loadToolSettings();
+	void saveToolSettings();
+	int &thicknessForTool(Tool tool);
+	int thicknessForTool(Tool tool) const;
+	QColor &colorForTool(Tool tool);
+	const QColor &colorForTool(Tool tool) const;
 
 	void onHotkeyTriggered(obs_hotkey_id id);
 	void performHotkeyAction(HistoryAction action);
@@ -96,8 +105,8 @@ private:
 	HotkeySlot hotkeys_[3];
 
 	Tool tool_ = Tool::Pen;
-	QColor color_ = QColor(255, 0, 0);
-	int thickness_ = 4;
+	int thickness_[4] = {4, 16, 4, 24};
+	QColor colors_[4] = {QColor(255, 0, 0), QColor(255, 214, 0), QColor(255, 0, 0), QColor(255, 0, 0)};
 	bool drawingMode_ = true;
 
 	bool gestureActive_ = false;

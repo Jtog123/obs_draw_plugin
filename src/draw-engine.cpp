@@ -65,6 +65,43 @@ inline float pointSegmentDistanceSq(Vec2 p, Vec2 a, Vec2 b)
 	return lengthSq(d);
 }
 
+inline float cross2(Vec2 a, Vec2 b)
+{
+	return a.x * b.y - a.y * b.x;
+}
+
+inline bool segmentsIntersect(Vec2 p1, Vec2 p2, Vec2 q1, Vec2 q2)
+{
+	Vec2 r = p2 - p1;
+	Vec2 s = q2 - q1;
+	float denom = cross2(r, s);
+	float qp = cross2(q1 - p1, r);
+	if (std::fabs(denom) <= kEps) {
+		if (std::fabs(qp) > kEps)
+			return false;
+		/* Collinear: check overlap on x or y. */
+		float minPx = std::min(p1.x, p2.x), maxPx = std::max(p1.x, p2.x);
+		float minQx = std::min(q1.x, q2.x), maxQx = std::max(q1.x, q2.x);
+		float minPy = std::min(p1.y, p2.y), maxPy = std::max(p1.y, p2.y);
+		float minQy = std::min(q1.y, q2.y), maxQy = std::max(q1.y, q2.y);
+		return maxPx >= minQx - kEps && maxQx >= minPx - kEps && maxPy >= minQy - kEps && maxQy >= minPy - kEps;
+	}
+	float t = cross2(q1 - p1, s) / denom;
+	float u = cross2(q1 - p1, r) / denom;
+	return t >= -kEps && t <= 1.0f + kEps && u >= -kEps && u <= 1.0f + kEps;
+}
+
+inline float segmentSegmentDistanceSq(Vec2 p1, Vec2 p2, Vec2 q1, Vec2 q2)
+{
+	if (segmentsIntersect(p1, p2, q1, q2))
+		return 0.0f;
+	float d1 = pointSegmentDistanceSq(p1, q1, q2);
+	float d2 = pointSegmentDistanceSq(p2, q1, q2);
+	float d3 = pointSegmentDistanceSq(q1, p1, p2);
+	float d4 = pointSegmentDistanceSq(q2, p1, p2);
+	return std::min(std::min(d1, d2), std::min(d3, d4));
+}
+
 struct Interval {
 	float lo = 0.0f;
 	float hi = 0.0f;
@@ -316,6 +353,21 @@ std::vector<Stroke> eraseStrokesAlongCapsule(const std::vector<Stroke> &strokes,
 
 	float effectiveRadius = std::max(radius, 0.5f);
 	for (const Stroke &stroke : strokes) {
+		if (stroke.tool == Tool::Arrow && stroke.points.size() >= 2) {
+			/* Arrows are atomic annotations: touching one removes it
+			 * completely instead of splitting it into arrow fragments. */
+			const Point &p0 = stroke.points.front();
+			const Point &p1 = stroke.points.back();
+			float distSq = segmentSegmentDistanceSq(toVec(p0), toVec(p1), toVec(a), toVec(b));
+			float hitRadius = effectiveRadius + std::max(stroke.thickness * 0.5f, 1.0f) * 1.5f;
+			if (distSq <= hitRadius * hitRadius) {
+				anyChanged = true;
+				continue;
+			}
+			result.push_back(stroke);
+			continue;
+		}
+
 		std::vector<Stroke> pieces;
 		bool wasChanged = erasePolyline(stroke, a, b, effectiveRadius, pieces);
 		if (wasChanged) {
@@ -374,6 +426,25 @@ void DrawingEngine::addPoint(float x, float y, float pressure)
 	++activeVersion_;
 }
 
+void DrawingEngine::moveActiveEndpoint(float x, float y, float pressure)
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	if (!active_)
+		return;
+	Point p{x, y, pressure};
+	if (activeStroke_.points.empty()) {
+		activeStroke_.points.push_back(p);
+	} else if (activeStroke_.points.size() == 1) {
+		const Point &first = activeStroke_.points.front();
+		if (std::fabs(first.x - x) < 0.01f && std::fabs(first.y - y) < 0.01f)
+			return;
+		activeStroke_.points.push_back(p);
+	} else {
+		activeStroke_.points.back() = p;
+	}
+	++activeVersion_;
+}
+
 bool DrawingEngine::endStroke()
 {
 	std::lock_guard<std::mutex> lock(mutex_);
@@ -386,6 +457,9 @@ bool DrawingEngine::endStroke()
 	Stroke finished = std::move(activeStroke_);
 	activeStroke_ = Stroke{};
 	if (finished.points.empty())
+		return false;
+	/* An arrow needs a start and an end point; a plain click is discarded. */
+	if (finished.tool == Tool::Arrow && finished.points.size() < 2)
 		return false;
 
 	std::vector<Stroke> before = strokes_;

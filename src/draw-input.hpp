@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QColor>
+#include <QCursor>
 #include <QObject>
 #include <QPointF>
 #include <QPointer>
@@ -7,6 +9,8 @@
 #include <obs.h>
 
 #include <cstdint>
+
+#include "draw-engine.hpp"
 
 class QComboBox;
 class QMainWindow;
@@ -22,6 +26,11 @@ public:
 	virtual void inputPress(float x, float y, float pressure, bool penEraser) = 0;
 	virtual void inputMove(float x, float y, float pressure) = 0;
 	virtual void inputRelease() = 0;
+
+	/* Used to draw a size-accurate cursor ring over the preview. */
+	virtual Tool cursorTool() const = 0;
+	virtual QColor cursorColor() const = 0;
+	virtual int cursorThickness() const = 0;
 };
 
 /* Converts between the OBS preview widget and the OBS canvas. Mirrors the
@@ -67,17 +76,26 @@ public:
 		active_ = false;
 		activeIsTablet_ = false;
 	}
+	void refreshCursor();
+	void resetCursor();
+
 	bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
 	bool handlePress(const QPointF &globalPos, float pressure, bool penEraser, bool isTablet);
 	bool handleMove(const QPointF &globalPos, float pressure);
 	bool handleRelease();
+	void updateCursorForPosition(const QPointF &globalPos);
 
 	PreviewMapper mapper_;
 	DrawInputTarget *target_ = nullptr;
 	bool active_ = false;
 	bool activeIsTablet_ = false;
+
+	QPointer<QWidget> cursorWidget_;
+	QCursor savedCursor_;
+	bool cursorSaved_ = false;
+	qint64 lastCursorKey_ = -1;
 };
 
 } // namespace obsdraw

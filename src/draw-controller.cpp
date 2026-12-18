@@ -411,6 +411,7 @@ void DrawController::onFrontendReady()
 	auto *mainWindow = static_cast<QMainWindow *>(obs_frontend_get_main_window());
 	mainWindow_ = mainWindow;
 
+	loadToolSettings();
 	cleanupStaleOverlayItems();
 
 	if (mainWindow_) {
@@ -423,15 +424,24 @@ void DrawController::onFrontendReady()
 	callbacks.setTool = [this](Tool tool) {
 		tool_ = tool;
 		refreshDock();
+		if (inputFilter_)
+			inputFilter_->refreshCursor();
 	};
 	callbacks.setColor = [this](const QColor &color) {
-		if (color.isValid())
-			color_ = color;
+		if (color.isValid()) {
+			colorForTool(tool_) = color;
+			saveToolSettings();
+		}
 		refreshDock();
+		if (inputFilter_)
+			inputFilter_->refreshCursor();
 	};
 	callbacks.setThickness = [this](int value) {
-		thickness_ = std::max(1, std::min(value, 100));
+		thicknessForTool(tool_) = std::max(1, std::min(value, 100));
+		saveToolSettings();
 		refreshDock();
+		if (inputFilter_)
+			inputFilter_->refreshCursor();
 	};
 	callbacks.setDrawingMode = [this](bool enabled) {
 		if (drawingMode_ == enabled)
@@ -444,6 +454,10 @@ void DrawController::onFrontendReady()
 					inputFilter_->cancelActive();
 			}
 			gestureActive_ = false;
+			if (inputFilter_)
+				inputFilter_->resetCursor();
+		} else if (inputFilter_) {
+			inputFilter_->refreshCursor();
 		}
 		syncSourceToScenes(false);
 		refreshDock();
@@ -597,8 +611,8 @@ void DrawController::refreshDock()
 	state.canClear = engine_->strokeCount() > 0;
 	state.drawingMode = drawingMode_;
 	state.tool = tool_;
-	state.color = color_;
-	state.thickness = thickness_;
+	state.color = colorForTool(tool_);
+	state.thickness = thicknessForTool(tool_);
 	state.undoShortcut = hotkeys_[0].display;
 	state.redoShortcut = hotkeys_[1].display;
 	state.clearShortcut = hotkeys_[2].display;
@@ -611,13 +625,88 @@ void DrawController::notifyContentChanged()
 	syncSourceToScenes(false);
 }
 
+int &DrawController::thicknessForTool(Tool tool)
+{
+	size_t index = std::min<size_t>((size_t)tool, 3);
+	return thickness_[index];
+}
+
+int DrawController::thicknessForTool(Tool tool) const
+{
+	size_t index = std::min<size_t>((size_t)tool, 3);
+	return thickness_[index];
+}
+
+QColor &DrawController::colorForTool(Tool tool)
+{
+	size_t index = std::min<size_t>((size_t)tool, 3);
+	return colors_[index];
+}
+
+const QColor &DrawController::colorForTool(Tool tool) const
+{
+	size_t index = std::min<size_t>((size_t)tool, 3);
+	return colors_[index];
+}
+
+void DrawController::loadToolSettings()
+{
+	config_t *config = obs_frontend_get_profile_config();
+	if (!config)
+		return;
+
+	auto loadSize = [&](const char *key, int &target) {
+		if (config_has_user_value(config, "OBSDraw", key)) {
+			int64_t value = config_get_int(config, "OBSDraw", key);
+			if (value >= 1 && value <= 100)
+				target = (int)value;
+		}
+	};
+	auto loadColor = [&](const char *key, QColor &target) {
+		if (config_has_user_value(config, "OBSDraw", key)) {
+			uint32_t value = (uint32_t)config_get_int(config, "OBSDraw", key);
+			QColor color = QColor::fromRgba(value);
+			if (color.isValid())
+				target = color;
+		}
+	};
+
+	loadSize("PenSize", thickness_[0]);
+	loadSize("HighlighterSize", thickness_[1]);
+	loadSize("ArrowSize", thickness_[2]);
+	loadSize("EraserSize", thickness_[3]);
+
+	loadColor("PenColor", colors_[0]);
+	loadColor("HighlighterColor", colors_[1]);
+	loadColor("ArrowColor", colors_[2]);
+}
+
+void DrawController::saveToolSettings()
+{
+	config_t *config = obs_frontend_get_profile_config();
+	if (!config)
+		return;
+
+	config_set_int(config, "OBSDraw", "PenSize", thickness_[0]);
+	config_set_int(config, "OBSDraw", "HighlighterSize", thickness_[1]);
+	config_set_int(config, "OBSDraw", "ArrowSize", thickness_[2]);
+	config_set_int(config, "OBSDraw", "EraserSize", thickness_[3]);
+	config_set_int(config, "OBSDraw", "PenColor", (int64_t)(uint32_t)colors_[0].rgba());
+	config_set_int(config, "OBSDraw", "HighlighterColor", (int64_t)(uint32_t)colors_[1].rgba());
+	config_set_int(config, "OBSDraw", "ArrowColor", (int64_t)(uint32_t)colors_[2].rgba());
+	config_save_safe(config, "tmp", nullptr);
+}
+
 void DrawController::onProfileChanged()
 {
 	if (!frontendReady_)
 		return;
 	loadHotkeyConfig(true);
 	refreshHotkeyCache();
+	loadToolSettings();
 	refreshDock();
+	if (inputFilter_)
+		inputFilter_->refreshCursor();
 }
 
 void DrawController::onHotkeyTriggered(obs_hotkey_id id)
@@ -763,6 +852,21 @@ bool DrawController::drawingModeEnabled() const
 	return drawingMode_;
 }
 
+Tool DrawController::cursorTool() const
+{
+	return tool_;
+}
+
+QColor DrawController::cursorColor() const
+{
+	return colorForTool(tool_);
+}
+
+int DrawController::cursorThickness() const
+{
+	return thicknessForTool(tool_);
+}
+
 void DrawController::inputPress(float x, float y, float pressure, bool penEraser)
 {
 	if (!drawingMode_)
@@ -772,14 +876,20 @@ void DrawController::inputPress(float x, float y, float pressure, bool penEraser
 	gestureTool_ = tool;
 	gestureActive_ = true;
 	blog(LOG_DEBUG, "[obs-draw] press canvas=(%.2f, %.2f) pressure=%.2f tool=%s", x, y, pressure,
-	     tool == Tool::Eraser ? "eraser" : tool == Tool::Highlighter ? "highlighter" : "pen");
+	     tool == Tool::Eraser     ? "eraser"
+	     : tool == Tool::Highlighter ? "highlighter"
+	     : tool == Tool::Arrow    ? "arrow"
+				      : "pen");
 
+	const int thickness = thicknessForTool(tool);
 	if (tool == Tool::Eraser) {
-		engine_->beginErase(x, y, std::max(thickness_ * 0.5f, 1.0f));
+		engine_->beginErase(x, y, std::max(thickness * 0.5f, 2.0f));
 	} else {
-		const float opacity = tool == Tool::Highlighter ? 0.35f : 1.0f;
-		const uint32_t color = packColor((uint8_t)color_.red(), (uint8_t)color_.green(), (uint8_t)color_.blue(), 255);
-		engine_->beginStroke(tool, color, (float)thickness_, opacity, x, y, pressure);
+		const float opacity = tool == Tool::Highlighter ? 0.5f : 1.0f;
+		const QColor toolColor = colorForTool(tool);
+		const uint32_t color =
+			packColor((uint8_t)toolColor.red(), (uint8_t)toolColor.green(), (uint8_t)toolColor.blue(), 255);
+		engine_->beginStroke(tool, color, (float)thickness, opacity, x, y, pressure);
 	}
 	/* Make sure the overlay source is in the scenes before the first points
 	 * render so live output shows the stroke immediately. */
@@ -792,6 +902,8 @@ void DrawController::inputMove(float x, float y, float pressure)
 		return;
 	if (gestureTool_ == Tool::Eraser)
 		engine_->extendErase(x, y);
+	else if (gestureTool_ == Tool::Arrow)
+		engine_->moveActiveEndpoint(x, y, pressure);
 	else
 		engine_->addPoint(x, y, pressure);
 }
@@ -853,10 +965,14 @@ void DrawController::shutdown()
 	if (hotkeyTimer_)
 		hotkeyTimer_->stop();
 
+	saveToolSettings();
+
 	if (engine_ && engine_->inputActive())
 		engine_->cancelInput();
-	if (inputFilter_)
+	if (inputFilter_) {
 		inputFilter_->cancelActive();
+		inputFilter_->resetCursor();
+	}
 	gestureActive_ = false;
 
 	if (qApp) {

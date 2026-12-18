@@ -12,27 +12,38 @@
 
 namespace obsdraw {
 
+namespace {
+constexpr int kPresetSizes[] = {2, 4, 8, 16, 24, 40};
+
+QToolButton *makeToolButton(QWidget *parent, const QString &text, const QString &tooltip)
+{
+	auto *button = new QToolButton(parent);
+	button->setText(text);
+	button->setToolTip(tooltip);
+	button->setCheckable(true);
+	button->setAutoRaise(true);
+	button->setToolButtonStyle(Qt::ToolButtonTextOnly);
+	return button;
+}
+} // namespace
+
 DrawDock::DrawDock(Callbacks callbacks, QWidget *parent) : QWidget(parent), callbacks_(std::move(callbacks))
 {
 	setObjectName(QStringLiteral("obsDrawDockRoot"));
 
 	auto *layout = new QVBoxLayout(this);
 	layout->setContentsMargins(6, 4, 6, 4);
-	layout->setSpacing(4);
+	layout->setSpacing(3);
 
+	/* Row 1: tools + color. Fits comfortably in a narrow side dock. */
 	auto *toolRow = new QHBoxLayout();
-	toolRow->setSpacing(4);
+	toolRow->setSpacing(3);
 
 	toolGroup_ = new QButtonGroup(this);
 	toolGroup_->setExclusive(true);
 
-	auto makeToolButton = [&](const QString &text, const QString &tooltip, Tool tool) {
-		auto *button = new QToolButton(this);
-		button->setText(text);
-		button->setToolTip(tooltip);
-		button->setCheckable(true);
-		button->setAutoRaise(true);
-		button->setToolButtonStyle(Qt::ToolButtonTextOnly);
+	auto addTool = [&](const QString &text, const QString &tooltip, Tool tool) {
+		auto *button = makeToolButton(this, text, tooltip);
 		toolRow->addWidget(button);
 		toolGroup_->addButton(button, (int)tool);
 		QObject::connect(button, &QToolButton::clicked, this, [this, tool]() {
@@ -42,60 +53,79 @@ DrawDock::DrawDock(Callbacks callbacks, QWidget *parent) : QWidget(parent), call
 		return button;
 	};
 
-	penButton_ = makeToolButton(QStringLiteral("Pen"), QStringLiteral("Pen: solid freehand stroke"), Tool::Pen);
-	highlighterButton_ =
-		makeToolButton(QStringLiteral("Highlighter"), QStringLiteral("Highlighter: semi-transparent stroke"),
-			       Tool::Highlighter);
-	eraserButton_ =
-		makeToolButton(QStringLiteral("Eraser"), QStringLiteral("Eraser: remove parts of existing strokes"),
-			       Tool::Eraser);
+	penButton_ = addTool(QStringLiteral("Pen"), QStringLiteral("Pen: solid freehand annotation"), Tool::Pen);
+	highlighterButton_ = addTool(QStringLiteral("Highlighter"),
+				     QStringLiteral("Highlighter: semi-transparent marker (starts at 16 px in yellow)"),
+				     Tool::Highlighter);
+	arrowButton_ = addTool(QStringLiteral("Arrow"), QStringLiteral("Arrow: drag from start to tip to point at something"),
+			       Tool::Arrow);
+	eraserButton_ = addTool(QStringLiteral("Eraser"), QStringLiteral("Eraser: remove strokes (starts at 24 px)"),
+				Tool::Eraser);
 
 	colorButton_ = new QPushButton(QStringLiteral("Color"), this);
 	colorButton_->setToolTip(QStringLiteral("Choose drawing color"));
 	colorButton_->setMinimumWidth(44);
 	toolRow->addWidget(colorButton_);
 	QObject::connect(colorButton_, &QPushButton::clicked, this, [this]() { chooseColor(); });
+	toolRow->addStretch(1);
+	layout->addLayout(toolRow);
+
+	/* Row 2: quick size presets + exact size. */
+	auto *sizeRow = new QHBoxLayout();
+	sizeRow->setSpacing(3);
 
 	auto *sizeLabel = new QLabel(QStringLiteral("Size"), this);
-	toolRow->addWidget(sizeLabel);
+	sizeRow->addWidget(sizeLabel);
+
+	presetGroup_ = new QButtonGroup(this);
+	presetGroup_->setExclusive(true);
+	for (int size : kPresetSizes) {
+		auto *button = makeToolButton(this, QString::number(size),
+					      QStringLiteral("%1 px pen/stroke size (one click)").arg(size));
+		button->setMinimumWidth(24);
+		sizeRow->addWidget(button);
+		presetButtons_.append(button);
+		presetGroup_->addButton(button, size);
+		QObject::connect(button, &QToolButton::clicked, this, [this, size]() {
+			if (callbacks_.setThickness)
+				callbacks_.setThickness(size);
+		});
+	}
 
 	thicknessSpin_ = new QSpinBox(this);
 	thicknessSpin_->setRange(1, 100);
 	thicknessSpin_->setValue(4);
 	thicknessSpin_->setSuffix(QStringLiteral(" px"));
-	thicknessSpin_->setToolTip(QStringLiteral("Stroke thickness in canvas pixels"));
+	thicknessSpin_->setToolTip(QStringLiteral("Exact stroke thickness in canvas pixels"));
 	thicknessSpin_->setMinimumWidth(64);
-	toolRow->addWidget(thicknessSpin_);
+	sizeRow->addWidget(thicknessSpin_);
+	sizeRow->addStretch(1);
+	layout->addLayout(sizeRow);
 	QObject::connect(thicknessSpin_, qOverload<int>(&QSpinBox::valueChanged), this, [this](int value) {
 		if (callbacks_.setThickness)
 			callbacks_.setThickness(value);
 	});
 
-	toolRow->addStretch(1);
-	layout->addLayout(toolRow);
-
+	/* Row 3: history + drawing mode. */
 	auto *actionRow = new QHBoxLayout();
-	actionRow->setSpacing(4);
+	actionRow->setSpacing(3);
 
-	undoButton_ = new QPushButton(QStringLiteral("Undo"), this);
-	redoButton_ = new QPushButton(QStringLiteral("Redo"), this);
-	clearButton_ = new QPushButton(QStringLiteral("Clear"), this);
-	undoButton_->setToolTip(QStringLiteral("Undo"));
-	redoButton_->setToolTip(QStringLiteral("Redo"));
-	clearButton_->setToolTip(QStringLiteral("Clear canvas"));
+	undoButton_ = makeToolButton(this, QStringLiteral("Undo"), QStringLiteral("Undo"));
+	redoButton_ = makeToolButton(this, QStringLiteral("Redo"), QStringLiteral("Redo"));
+	clearButton_ = makeToolButton(this, QStringLiteral("Clear"), QStringLiteral("Clear canvas"));
 	actionRow->addWidget(undoButton_);
 	actionRow->addWidget(redoButton_);
 	actionRow->addWidget(clearButton_);
 
-	QObject::connect(undoButton_, &QPushButton::clicked, this, [this]() {
+	QObject::connect(undoButton_, &QToolButton::clicked, this, [this]() {
 		if (callbacks_.undo)
 			callbacks_.undo();
 	});
-	QObject::connect(redoButton_, &QPushButton::clicked, this, [this]() {
+	QObject::connect(redoButton_, &QToolButton::clicked, this, [this]() {
 		if (callbacks_.redo)
 			callbacks_.redo();
 	});
-	QObject::connect(clearButton_, &QPushButton::clicked, this, [this]() {
+	QObject::connect(clearButton_, &QToolButton::clicked, this, [this]() {
 		if (callbacks_.clear)
 			callbacks_.clear();
 	});
@@ -103,12 +133,14 @@ DrawDock::DrawDock(Callbacks callbacks, QWidget *parent) : QWidget(parent), call
 	actionRow->addStretch(1);
 
 	drawModeButton_ = new QToolButton(this);
-	drawModeButton_->setText(QStringLiteral("Drawing: On"));
+	drawModeButton_->setText(QStringLiteral("Draw: On"));
 	drawModeButton_->setToolTip(
 		QStringLiteral("Drawing mode: when on, mouse/pen input over the OBS preview draws on the canvas"));
 	drawModeButton_->setCheckable(true);
 	drawModeButton_->setChecked(true);
-	drawModeButton_->setMinimumWidth(96);
+	drawModeButton_->setAutoRaise(true);
+	drawModeButton_->setToolButtonStyle(Qt::ToolButtonTextOnly);
+	drawModeButton_->setMinimumWidth(70);
 	actionRow->addWidget(drawModeButton_);
 	QObject::connect(drawModeButton_, &QToolButton::clicked, this, [this](bool checked) {
 		if (callbacks_.setDrawingMode)
@@ -121,30 +153,59 @@ DrawDock::DrawDock(Callbacks callbacks, QWidget *parent) : QWidget(parent), call
 	applyState(state_);
 }
 
+void DrawDock::syncPresetSelection(int thickness)
+{
+	QSignalBlocker groupBlock(presetGroup_);
+	bool matched = false;
+	for (QToolButton *button : presetButtons_) {
+		QSignalBlocker block(button);
+		const bool isMatch = button->text().toInt() == thickness;
+		button->setChecked(isMatch);
+		matched = matched || isMatch;
+	}
+	if (!matched) {
+		/* QButtonGroup requires exclusive off to clear the current check. */
+		presetGroup_->setExclusive(false);
+		for (QToolButton *button : presetButtons_) {
+			QSignalBlocker block(button);
+			button->setChecked(false);
+		}
+		presetGroup_->setExclusive(true);
+	}
+	(void)groupBlock;
+}
+
 void DrawDock::applyState(const DockState &state)
 {
 	state_ = state;
 
 	QSignalBlocker blockPen(penButton_);
 	QSignalBlocker blockHighlighter(highlighterButton_);
+	QSignalBlocker blockArrow(arrowButton_);
 	QSignalBlocker blockEraser(eraserButton_);
 	QSignalBlocker blockSpin(thicknessSpin_);
 	QSignalBlocker blockMode(drawModeButton_);
 
 	penButton_->setChecked(state.tool == Tool::Pen);
 	highlighterButton_->setChecked(state.tool == Tool::Highlighter);
+	arrowButton_->setChecked(state.tool == Tool::Arrow);
 	eraserButton_->setChecked(state.tool == Tool::Eraser);
 
+	const bool colorUsed = state.tool != Tool::Eraser;
+	colorButton_->setEnabled(colorUsed);
 	const QString colorName = state.color.name(QColor::HexRgb);
 	colorButton_->setStyleSheet(QStringLiteral("QPushButton { background-color: %1; color: %2; border: 1px solid #555; "
 						   "border-radius: 3px; padding: 2px 6px; }")
 					    .arg(colorName, state.color.lightness() < 128 ? QStringLiteral("white")
 											  : QStringLiteral("black")));
-	colorButton_->setToolTip(QStringLiteral("Choose drawing color (current: %1)").arg(colorName));
+	colorButton_->setToolTip(colorUsed ? QStringLiteral("Choose drawing color (current: %1)").arg(colorName)
+					   : QStringLiteral("Eraser does not use a color"));
 
 	thicknessSpin_->setValue(state.thickness);
+	syncPresetSelection(state.thickness);
+
 	drawModeButton_->setChecked(state.drawingMode);
-	drawModeButton_->setText(state.drawingMode ? QStringLiteral("Drawing: On") : QStringLiteral("Drawing: Off"));
+	drawModeButton_->setText(state.drawingMode ? QStringLiteral("Draw: On") : QStringLiteral("Draw: Off"));
 
 	undoButton_->setEnabled(state.canUndo);
 	redoButton_->setEnabled(state.canRedo);

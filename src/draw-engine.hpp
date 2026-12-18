@@ -15,7 +15,7 @@ struct Point {
 	float pressure = 1.0f;
 };
 
-enum class Tool { Pen, Highlighter, Eraser };
+enum class Tool { Pen, Highlighter, Arrow, Eraser };
 
 /* Colors are packed 0xAABBGGRR, matching OBS's vec4_from_rgba and the
  * vertex color layout used by libobs graphics. */
@@ -52,6 +52,8 @@ public:
 	/* --- GUI-side input ------------------------------------------------ */
 	void beginStroke(Tool tool, uint32_t color, float thickness, float opacity, float x, float y, float pressure = 1.0f);
 	void addPoint(float x, float y, float pressure = 1.0f);
+	/* Updates the end of a two-point stroke (used while dragging an arrow). */
+	void moveActiveEndpoint(float x, float y, float pressure = 1.0f);
 	bool endStroke();
 	void cancelStroke();
 	bool strokeActive() const;
