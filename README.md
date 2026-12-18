@@ -15,7 +15,8 @@ Built from scratch as a minimal, reliable alternative to OBS Draw Dock, with ope
 - **Reliable macOS shortcuts:** Cmd+Z, Cmd+Shift+Z, plus configurable OBS hotkeys (Clear has no default binding). Works regardless of which OBS widget has focus, and survives closing the dock.
 - **Tablet/pen input:** handles Qt tablet events (`QTabletEvent`) from Wacom/Intuos-style devices in addition to mouse input; the eraser end of a pen selects the Eraser tool for that stroke.
 - **Settings persistence:** tool sizes and colors are saved per OBS profile under `[OBSDraw]` in the profile config and restored on restart. Drawing history is still never persisted.
-- **No interference when drawing is off:** input filter ignores all events while Drawing mode is off.
+- **No interference by default:** drawing mode starts **Off** so preview clicks select/edit sources normally. Click **Draw: On** (or reopen the dock and turn it on) when you want to annotate. Hiding/closing the dock automatically turns drawing mode off.
+- **Overlay respects manual deletion:** if you remove the `OBS Draw Overlay` source from a scene while drawings exist, the plugin stops re-adding it; it comes back only when you start a new drawing gesture.
 
 ## Requirements
 
@@ -65,14 +66,15 @@ obs-draw.plugin/
 
 1. Restart OBS after installing.
 2. Open **Docks → OBS Draw** from the menu bar. The dock is a floating window; dock it or move it away from the preview.
-3. Drawing mode is **on** by default: draw with the mouse or tablet pen directly over the OBS preview.
+3. Click **Draw: Off → Draw: On** in the dock when you are ready to annotate. Drawing mode starts off so normal OBS preview editing (selecting/moving sources) works untouched. Hiding or closing the dock turns it back off automatically.
 4. Use the dock controls:
    - **Pen** / **Highlighter** / **Arrow** / **Eraser** tool buttons. Each tool keeps its own size (and Pen/Highlighter/Arrow their own color).
    - **Color** opens the system color picker for the active drawing tool (disabled for Eraser).
    - **Size** quick presets **2 / 4 / 8 / 16 / 24 / 40** set the active tool's thickness in one click; the spin box sets any exact value 1–100 px.
    - **Undo**, **Redo**, **Clear** (also available as keyboard shortcuts).
    - **Draw: On/Off** toggles input capture. When off, OBS behaves normally.
-5. Close the dock from its close button or **Docks → OBS Draw**; shortcuts continue to work while OBS is active and the dock can be reopened from the Docks menu.
+5. The overlay source is auto-managed while you draw. If you explicitly delete `OBS Draw Overlay` from the Sources list, it stays deleted (it will not pop back on scene events); it is only re-added when you start a new drawing gesture with drawing mode on.
+6. Close the dock from its close button or **Docks → OBS Draw**; shortcuts continue to work while OBS is active and the dock can be reopened from the Docks menu. Re-enable **Draw: On** after reopening.
 
 The overlay source (`OBS Draw Overlay`) is added to scenes only while there are drawings or a stroke is in progress. When all drawings are gone and no gesture is active, it is removed from scenes again; stale restored overlay items from previous runs are cleaned up on startup.
 

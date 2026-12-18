@@ -328,11 +328,16 @@ bool DrawInputFilter::eventFilter(QObject *watched, QEvent *event)
 
 void DrawInputFilter::resetCursor()
 {
-	if (cursorSaved_ && cursorWidget_)
-		cursorWidget_->setCursor(savedCursor_);
+	/* Clear state before calling setCursor: setCursor delivers a
+	 * QEvent::CursorChange through the application event filters, which
+	 * re-enters this filter. Without the early clear it would recurse. */
+	QWidget *widget = cursorSaved_ ? cursorWidget_.data() : nullptr;
+	QCursor saved = savedCursor_;
 	cursorSaved_ = false;
 	cursorWidget_ = nullptr;
 	lastCursorKey_ = -1;
+	if (widget)
+		widget->setCursor(saved);
 }
 
 void DrawInputFilter::refreshCursor()

@@ -74,6 +74,11 @@ private:
 	void syncSourceToScenes(bool forceRemove);
 	void refreshDock();
 	void notifyContentChanged();
+	void setDrawingMode(bool enabled);
+	void trackSceneSignal(obs_source_t *sceneSource);
+	void clearSceneSignalConnections();
+	static void sceneItemRemoveCallback(void *data, calldata_t *calldata);
+	void onSceneItemRemoved(obs_sceneitem_t *item);
 	void loadToolSettings();
 	void saveToolSettings();
 	int &thicknessForTool(Tool tool);
@@ -107,10 +112,15 @@ private:
 	Tool tool_ = Tool::Pen;
 	int thickness_[4] = {4, 16, 4, 24};
 	QColor colors_[4] = {QColor(255, 0, 0), QColor(255, 214, 0), QColor(255, 0, 0), QColor(255, 0, 0)};
-	bool drawingMode_ = true;
+	bool drawingMode_ = false;
 
 	bool gestureActive_ = false;
 	Tool gestureTool_ = Tool::Pen;
+
+	/* Overlay lifecycle guards. */
+	bool overlaySuppressed_ = false;
+	bool suppressSceneSignals_ = false;
+	std::vector<obs_weak_source_t *> trackedScenes_;
 
 	std::chrono::steady_clock::time_point lastHotkeyAction_[3];
 	QElapsedTimer cacheAge_;

@@ -2,6 +2,7 @@
 
 #include <QButtonGroup>
 #include <QColorDialog>
+#include <QEvent>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
@@ -26,6 +27,18 @@ QToolButton *makeToolButton(QWidget *parent, const QString &text, const QString 
 	return button;
 }
 } // namespace
+
+bool DrawDock::event(QEvent *event)
+{
+	if (event->type() == QEvent::Show) {
+		if (callbacks_.visibilityChanged)
+			callbacks_.visibilityChanged(true);
+	} else if (event->type() == QEvent::Hide) {
+		if (callbacks_.visibilityChanged)
+			callbacks_.visibilityChanged(false);
+	}
+	return QWidget::event(event);
+}
 
 DrawDock::DrawDock(Callbacks callbacks, QWidget *parent) : QWidget(parent), callbacks_(std::move(callbacks))
 {
@@ -133,11 +146,11 @@ DrawDock::DrawDock(Callbacks callbacks, QWidget *parent) : QWidget(parent), call
 	actionRow->addStretch(1);
 
 	drawModeButton_ = new QToolButton(this);
-	drawModeButton_->setText(QStringLiteral("Draw: On"));
+	drawModeButton_->setText(QStringLiteral("Draw: Off"));
 	drawModeButton_->setToolTip(
-		QStringLiteral("Drawing mode: when on, mouse/pen input over the OBS preview draws on the canvas"));
+		QStringLiteral("Drawing mode: when on, mouse/pen input over the OBS preview draws on the canvas; turns off when the dock closes"));
 	drawModeButton_->setCheckable(true);
-	drawModeButton_->setChecked(true);
+	drawModeButton_->setChecked(false);
 	drawModeButton_->setAutoRaise(true);
 	drawModeButton_->setToolButtonStyle(Qt::ToolButtonTextOnly);
 	drawModeButton_->setMinimumWidth(70);

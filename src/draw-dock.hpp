@@ -20,7 +20,7 @@ struct DockState {
 	bool canUndo = false;
 	bool canRedo = false;
 	bool canClear = false;
-	bool drawingMode = true;
+	bool drawingMode = false;
 	Tool tool = Tool::Pen;
 	QColor color = QColor(255, 0, 0);
 	int thickness = 4;
@@ -39,11 +39,15 @@ public:
 		std::function<void()> undo;
 		std::function<void()> redo;
 		std::function<void()> clear;
+		std::function<void(bool)> visibilityChanged;
 	};
 
 	explicit DrawDock(Callbacks callbacks, QWidget *parent = nullptr);
 
 	void applyState(const DockState &state);
+
+protected:
+	bool event(QEvent *event) override;
 
 private:
 	void chooseColor();

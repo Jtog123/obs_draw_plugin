@@ -5,6 +5,7 @@
 #include "draw-render.hpp"
 
 #include <obs-module.h>
+#include <callback/calldata.h>
 #include <util/config-file.h>
 #include <util/dstr.h>
 #include <graphics/vec2.h>
@@ -12,6 +13,7 @@
 #include <QAbstractSpinBox>
 #include <QApplication>
 #include <QComboBox>
+#include <QDockWidget>
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QMainWindow>
@@ -443,28 +445,14 @@ void DrawController::onFrontendReady()
 		if (inputFilter_)
 			inputFilter_->refreshCursor();
 	};
-	callbacks.setDrawingMode = [this](bool enabled) {
-		if (drawingMode_ == enabled)
-			return;
-		drawingMode_ = enabled;
-		if (!enabled) {
-			if (engine_->inputActive()) {
-				engine_->cancelInput();
-				if (inputFilter_)
-					inputFilter_->cancelActive();
-			}
-			gestureActive_ = false;
-			if (inputFilter_)
-				inputFilter_->resetCursor();
-		} else if (inputFilter_) {
-			inputFilter_->refreshCursor();
-		}
-		syncSourceToScenes(false);
-		refreshDock();
-	};
+	callbacks.setDrawingMode = [this](bool enabled) { setDrawingMode(enabled); };
 	callbacks.undo = [this]() { performAction(HistoryAction::Undo); };
 	callbacks.redo = [this]() { performAction(HistoryAction::Redo); };
 	callbacks.clear = [this]() { performAction(HistoryAction::Clear); };
+	callbacks.visibilityChanged = [this](bool visible) {
+		if (!visible && drawingMode_ && !shuttingDown_)
+			setDrawingMode(false);
+	};
 
 	dock_ = new DrawDock(callbacks);
 	if (obs_frontend_add_dock_by_id(kDockId, kDockTitle, static_cast<void *>(dock_.data()))) {
@@ -492,10 +480,15 @@ void DrawController::cleanupStaleOverlayItems()
 {
 	/* Remove overlay items restored from a previous session; drawing
 	 * content is never persisted across restarts. */
+	const bool previousSuppress = suppressSceneSignals_;
+	suppressSceneSignals_ = true;
+
 	obs_frontend_source_list scenes = {};
 	obs_frontend_get_scenes(&scenes);
 	for (size_t i = 0; i < scenes.sources.num; ++i) {
-		obs_scene_t *scene = obs_scene_from_source(scenes.sources.array[i]);
+		obs_source_t *sceneSource = scenes.sources.array[i];
+		trackSceneSignal(sceneSource);
+		obs_scene_t *scene = obs_scene_from_source(sceneSource);
 		if (!scene)
 			continue;
 
@@ -508,6 +501,7 @@ void DrawController::cleanupStaleOverlayItems()
 		}
 	}
 	obs_frontend_source_list_free(&scenes);
+	suppressSceneSignals_ = previousSuppress;
 }
 
 void DrawController::createSource()
@@ -543,18 +537,22 @@ void DrawController::createSource()
 
 void DrawController::syncSourceToScenes(bool forceRemove)
 {
-	const bool need = !forceRemove && (engine_->hasContent() || gestureActive_);
+	const bool need = !forceRemove && !overlaySuppressed_ && (engine_->hasContent() || gestureActive_);
 
 	if (need && !source_)
 		createSource();
 	if (!source_)
 		return;
 
+	const bool previousSuppress = suppressSceneSignals_;
+	suppressSceneSignals_ = true;
+
 	obs_frontend_source_list scenes = {};
 	obs_frontend_get_scenes(&scenes);
 
 	for (size_t i = 0; i < scenes.sources.num; ++i) {
 		obs_source_t *sceneSource = scenes.sources.array[i];
+		trackSceneSignal(sceneSource);
 		obs_scene_t *scene = obs_scene_from_source(sceneSource);
 		if (!scene)
 			continue;
@@ -593,6 +591,7 @@ void DrawController::syncSourceToScenes(bool forceRemove)
 	}
 
 	obs_frontend_source_list_free(&scenes);
+	suppressSceneSignals_ = previousSuppress;
 
 	/* Release the overlay source while there is nothing to render. This
 	 * keeps scene collections free of our transient source when idle. */
@@ -625,6 +624,94 @@ void DrawController::notifyContentChanged()
 {
 	refreshDock();
 	syncSourceToScenes(false);
+}
+
+void DrawController::setDrawingMode(bool enabled)
+{
+	if (drawingMode_ == enabled)
+		return;
+
+	drawingMode_ = enabled;
+	if (!enabled) {
+		if (engine_->inputActive()) {
+			engine_->cancelInput();
+			if (inputFilter_)
+				inputFilter_->cancelActive();
+		}
+		gestureActive_ = false;
+		if (inputFilter_)
+			inputFilter_->resetCursor();
+	} else if (inputFilter_) {
+		inputFilter_->refreshCursor();
+	}
+	syncSourceToScenes(false);
+	refreshDock();
+}
+
+void DrawController::trackSceneSignal(obs_source_t *sceneSource)
+{
+	if (!sceneSource)
+		return;
+	for (obs_weak_source_t *weak : trackedScenes_) {
+		obs_source_t *existing = obs_weak_source_get_source(weak);
+		bool same = existing == sceneSource;
+		if (existing)
+			obs_source_release(existing);
+		if (same)
+			return;
+	}
+
+	obs_weak_source_t *weak = obs_source_get_weak_source(sceneSource);
+	if (!weak)
+		return;
+	signal_handler_t *handler = obs_source_get_signal_handler(sceneSource);
+	if (handler)
+		signal_handler_connect(handler, "item_remove", sceneItemRemoveCallback, this);
+	trackedScenes_.push_back(weak);
+}
+
+void DrawController::clearSceneSignalConnections()
+{
+	for (obs_weak_source_t *weak : trackedScenes_) {
+		obs_source_t *sceneSource = obs_weak_source_get_source(weak);
+		if (sceneSource) {
+			signal_handler_t *handler = obs_source_get_signal_handler(sceneSource);
+			if (handler)
+				signal_handler_disconnect(handler, "item_remove", sceneItemRemoveCallback, this);
+			obs_source_release(sceneSource);
+		}
+		obs_weak_source_release(weak);
+	}
+	trackedScenes_.clear();
+}
+
+void DrawController::sceneItemRemoveCallback(void *data, calldata_t *calldata)
+{
+	auto *self = static_cast<DrawController *>(data);
+	auto *item = static_cast<obs_sceneitem_t *>(calldata_ptr(calldata, "item"));
+	self->onSceneItemRemoved(item);
+}
+
+void DrawController::onSceneItemRemoved(obs_sceneitem_t *item)
+{
+	if (suppressSceneSignals_ || !item || !source_)
+		return;
+	if (obs_sceneitem_get_source(item) != source_)
+		return;
+
+	/* The user deleted the overlay source from the scene. Do not fight the
+	 * user by re-adding it on scene events; wait until they explicitly draw
+	 * again (inputPress) to bring the overlay back. */
+	overlaySuppressed_ = true;
+	QMetaObject::invokeMethod(
+		this,
+		[this]() {
+			if (shuttingDown_)
+				return;
+			syncSourceToScenes(false);
+			refreshDock();
+		},
+		Qt::QueuedConnection);
 }
 
 int &DrawController::thicknessForTool(Tool tool)
@@ -874,6 +961,10 @@ void DrawController::inputPress(float x, float y, float pressure, bool penEraser
 	if (!drawingMode_)
 		return;
 
+	/* An explicit new drawing gesture re-enables the overlay if the user
+	 * had previously deleted its scene item. */
+	overlaySuppressed_ = false;
+
 	Tool tool = penEraser ? Tool::Eraser : tool_;
 	gestureTool_ = tool;
 	gestureActive_ = true;
@@ -945,10 +1036,19 @@ void DrawController::handleFrontendEvent(enum obs_frontend_event event)
 		break;
 	case OBS_FRONTEND_EVENT_SCENE_CHANGED:
 	case OBS_FRONTEND_EVENT_SCENE_LIST_CHANGED:
-	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGED:
 	case OBS_FRONTEND_EVENT_PREVIEW_SCENE_CHANGED:
-		if (frontendReady_ && source_)
+		if (frontendReady_)
 			syncSourceToScenes(false);
+		break;
+	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGED:
+		clearSceneSignalConnections();
+		overlaySuppressed_ = false;
+		if (frontendReady_)
+			syncSourceToScenes(false);
+		break;
+	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CLEANUP:
+	case OBS_FRONTEND_EVENT_SCRIPTING_SHUTDOWN:
+		clearSceneSignalConnections();
 		break;
 	default:
 		break;
@@ -992,6 +1092,7 @@ void DrawController::shutdown()
 	} else if (source_) {
 		syncSourceToScenes(true);
 	}
+	clearSceneSignalConnections();
 	dock_ = nullptr;
 
 	if (source_) {
