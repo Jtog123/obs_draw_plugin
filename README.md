@@ -16,7 +16,8 @@ Built from scratch as a minimal, reliable alternative to OBS Draw Dock, with ope
 - **Tablet/pen input:** handles Qt tablet events (`QTabletEvent`) from Wacom/Intuos-style devices in addition to mouse input; the eraser end of a pen selects the Eraser tool for that stroke.
 - **Settings persistence:** tool sizes and colors are saved per OBS profile under `[OBSDraw]` in the profile config and restored on restart. Drawing history is still never persisted.
 - **No interference by default:** drawing mode starts **Off** so preview clicks select/edit sources normally. Click **Draw: On** (or reopen the dock and turn it on) when you want to annotate. Hiding/closing the dock automatically turns drawing mode off.
-- **Overlay respects manual deletion:** if you remove the `OBS Draw Overlay` source from a scene while drawings exist, the plugin stops re-adding it; it comes back only when you start a new drawing gesture.
+- **Persistent overlay layer:** once created on your first drawing gesture, the `OBS Draw Overlay` layer stays in the scene (locked at the top) across Clear, Undo/Redo, and OBS restarts. Clear/Undo remove strokes, not the layer.
+- **Overlay respects manual deletion:** if you explicitly remove the `OBS Draw Overlay` source from Sources, the plugin stops re-adding it; it comes back only when you start a new drawing gesture.
 
 ## Requirements
 
@@ -73,10 +74,10 @@ obs-draw.plugin/
    - **Size** quick presets **2 / 4 / 8 / 16 / 24 / 40** set the active tool's thickness in one click; the spin box sets any exact value 1–100 px.
    - **Undo**, **Redo**, **Clear** (also available as keyboard shortcuts).
    - **Draw: On/Off** toggles input capture. When off, OBS behaves normally.
-5. The overlay source is auto-managed while you draw. If you explicitly delete `OBS Draw Overlay` from the Sources list, it stays deleted (it will not pop back on scene events); it is only re-added when you start a new drawing gesture with drawing mode on.
+5. The `OBS Draw Overlay` layer is created on your first drawing and then remains in the scene across Clear, Undo/Redo, and OBS restarts, so your layer stack stays stable. Clearing/undoing removes strokes, never the layer. If you explicitly delete the layer from Sources, it stays deleted (it will not pop back on scene events); it is only re-added when you start a new drawing gesture with drawing mode on.
 6. Close the dock from its close button or **Docks → OBS Draw**; shortcuts continue to work while OBS is active and the dock can be reopened from the Docks menu. Re-enable **Draw: On** after reopening.
 
-The overlay source (`OBS Draw Overlay`) is added to scenes only while there are drawings or a stroke is in progress. When all drawings are gone and no gesture is active, it is removed from scenes again; stale restored overlay items from previous runs are cleaned up on startup.
+The overlay source (`OBS Draw Overlay`) is created lazily on the first drawing gesture and then kept in the scene(s) as a locked top layer, even when empty. On startup the plugin adopts the restored layer instead of duplicating or removing it. Deleting the layer manually suppresses it until the next drawing gesture. Drawing strokes themselves are not persisted across restarts.
 
 **Conflict note:** if the older Exeldro "Draw" / OBS Draw Dock plugin is also installed, its floating dock window can overlap this toolbar and intercept clicks intended for Highlighter/Arrow/Eraser, and it adds its own global draw source. Remove/disable that plugin when using OBS Draw (its bundle and `plugin_config` folder were deleted from this workspace's OBS user directory).
 

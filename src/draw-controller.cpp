@@ -414,7 +414,7 @@ void DrawController::onFrontendReady()
 	mainWindow_ = mainWindow;
 
 	loadToolSettings();
-	cleanupStaleOverlayItems();
+	adoptRestoredOverlay();
 
 	if (mainWindow_) {
 		inputFilter_ = new DrawInputFilter(mainWindow_, this);
@@ -476,32 +476,36 @@ void DrawController::onFrontendReady()
 	refreshDock();
 }
 
-void DrawController::cleanupStaleOverlayItems()
+void DrawController::adoptRestoredOverlay()
 {
-	/* Remove overlay items restored from a previous session; drawing
-	 * content is never persisted across restarts. */
+	/* The overlay layer is a persistent scene layer. If OBS restored it
+	 * from the saved scene collection, adopt that source and keep the layer
+	 * in place (drawing content itself is still not persisted). */
 	const bool previousSuppress = suppressSceneSignals_;
 	suppressSceneSignals_ = true;
 
 	obs_frontend_source_list scenes = {};
 	obs_frontend_get_scenes(&scenes);
+	SourceSearch search;
 	for (size_t i = 0; i < scenes.sources.num; ++i) {
 		obs_source_t *sceneSource = scenes.sources.array[i];
 		trackSceneSignal(sceneSource);
 		obs_scene_t *scene = obs_scene_from_source(sceneSource);
-		if (!scene)
-			continue;
-
-		SceneItemSearch search;
-		search.source = nullptr;
-		obs_scene_enum_items(scene, searchOverlayItemCallback, &search);
-		for (obs_sceneitem_t *item : search.items) {
-			obs_sceneitem_remove(item);
-			obs_sceneitem_release(item);
-		}
+		if (scene)
+			obs_scene_enum_items(scene, collectOverlaySourceCallback, &search);
 	}
 	obs_frontend_source_list_free(&scenes);
 	suppressSceneSignals_ = previousSuppress;
+
+	if (search.preferredName || search.first) {
+		source_ = search.preferredName ? search.preferredName : search.first;
+		obs_source_t *other = search.preferredName ? search.first : search.preferredName;
+		if (other)
+			obs_source_release(other);
+	}
+
+	if (source_)
+		syncSourceToScenes(false);
 }
 
 void DrawController::createSource()
@@ -537,7 +541,11 @@ void DrawController::createSource()
 
 void DrawController::syncSourceToScenes(bool forceRemove)
 {
-	const bool need = !forceRemove && !overlaySuppressed_ && (engine_->hasContent() || gestureActive_);
+	/* Once created/adopted, the overlay layer stays in the scene across
+	 * clear and undo. It is only removed if the user deletes the source
+	 * (overlaySuppressed_) or during shutdown (forceRemove). */
+	const bool need = !forceRemove && !overlaySuppressed_ &&
+			  (source_ != nullptr || engine_->hasContent() || gestureActive_);
 
 	if (need && !source_)
 		createSource();
@@ -577,6 +585,7 @@ void DrawController::syncSourceToScenes(bool forceRemove)
 				obs_sceneitem_remove(item);
 			} else {
 				haveOurItem = true;
+				configureOverlayItem(item);
 			}
 			obs_sceneitem_release(item);
 		}

@@ -70,7 +70,7 @@ private:
 	void onFrontendReady();
 	void onProfileChanged();
 	void createSource();
-	void cleanupStaleOverlayItems();
+	void adoptRestoredOverlay();
 	void syncSourceToScenes(bool forceRemove);
 	void refreshDock();
 	void notifyContentChanged();
