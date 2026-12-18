@@ -1,0 +1,119 @@
+# OBS Draw
+
+Native OBS Studio plugin for macOS that adds a compact drawing dock. Drawings are rendered through libobs as an overlay source in the current scene, so they appear in preview, recordings, and streams.
+
+Built from scratch as a minimal, reliable alternative to OBS Draw Dock, with operation-based undo/redo and macOS-reliable keyboard shortcuts.
+
+## Features
+
+- **Draw directly over the OBS preview.** Input is captured app-wide over the preview widget and mapped to OBS canvas coordinates (1920×1080 or whatever canvas is configured). Strokes stay aligned when the OBS window/preview is resized.
+- **Rendered in OBS output.** Strokes are drawn by a native libobs custom-draw source (`obs-draw-source`) added to the scene, not painted on the preview UI.
+- **Tools:** Pen, Highlighter (35% alpha), Eraser (geometrically removes/splits parts of strokes), Clear.
+- **Style:** Color picker, thickness 1–100 canvas pixels.
+- **Undo/redo:** operation history for draw, erase, and clear; consecutive undo/redo; new edits discard redo history; clear and erase are undoable.
+- **Reliable macOS shortcuts:** Cmd+Z, Cmd+Shift+Z, plus configurable OBS hotkeys (Clear has no default binding). Works regardless of which OBS widget has focus, and survives closing the dock.
+- **Tablet/pen input:** handles Qt tablet events (`QTabletEvent`) from Wacom/Intuos-style devices in addition to mouse input; the eraser end of a pen selects the Eraser tool for that stroke.
+- **No interference when drawing is off:** input filter ignores all events while Drawing mode is off.
+
+## Requirements
+
+- macOS 12+ (tested on macOS 15.4 arm64, OBS Studio 33.0.3, Qt 6.11.1).
+- OBS Studio installed at `/Applications/OBS.app`.
+- Xcode Command Line Tools (clang), CMake 3.20+, `curl`, `git`, `codesign` (Xcode CLT).
+- The plugin links against the frameworks bundled inside the installed `/Applications/OBS.app/Contents/Frameworks` (libobs, obs-frontend-api, Qt).
+
+## Build and install
+
+The repository includes a dependency fetch script that downloads the OBS 33.0.3 headers, OBS's Qt 6.11.1 deps headers, and simde into `.deps/`:
+
+```bash
+./scripts/fetch-deps.sh
+./scripts/install.sh
+```
+
+`scripts/install.sh` configures CMake, builds the plugin, installs the bundle to:
+
+```
+~/Library/Application Support/obs-studio/plugins/obs-draw.plugin
+```
+
+and ad-hoc signs it (`codesign --force --deep --sign -`).
+
+Manual build:
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j
+ctest --test-dir build --output-on-failure
+cmake --install build --prefix "$HOME/Library/Application Support/obs-studio/plugins"
+codesign --force --deep --sign - "$HOME/Library/Application Support/obs-studio/plugins/obs-draw.plugin"
+```
+
+Bundle layout produced:
+
+```
+obs-draw.plugin/
+  Contents/
+    Info.plist
+    MacOS/obs-draw
+    Resources/locale/en-US.ini
+```
+
+## Usage
+
+1. Restart OBS after installing.
+2. Open **Docks → OBS Draw** from the menu bar. The dock is a floating window; dock it or move it away from the preview.
+3. Drawing mode is **on** by default: draw with the mouse or tablet pen directly over the OBS preview.
+4. Use the dock controls:
+   - **Pen** / **Highlighter** / **Eraser** tool buttons.
+   - **Color** opens the system color picker.
+   - **Size** sets stroke thickness in canvas pixels.
+   - **Undo**, **Redo**, **Clear** (also available as keyboard shortcuts).
+   - **Drawing: On/Off** toggles input capture. When off, OBS behaves normally.
+5. Close the dock from its close button or **Docks → OBS Draw**; shortcuts continue to work while OBS is active and the dock can be reopened from the Docks menu.
+
+The overlay source (`OBS Draw Overlay`) is added to scenes only while there are drawings or a stroke is in progress. When all drawings are gone and no gesture is active, it is removed from scenes again; stale restored overlay items from previous runs are cleaned up on startup.
+
+## Architecture
+
+Three separated components:
+
+| Component | Files | Responsibility |
+|---|---|---|
+| Drawing engine | `src/draw-engine.{hpp,cpp}`, `src/draw-input.{hpp,cpp}` | Stroke data, colors/thickness/opacity, capsule erase geometry, operation-based undo/redo history, preview→canvas coordinate mapping, mouse/tablet input capture |
+| Rendering engine | `src/draw-render.{hpp,cpp}` | `obs_source_info` custom-draw source; builds stroke ribbons into GPU vertex buffers using the libobs `SolidColored` technique; scales with canvas; caches committed geometry and reuses buffers |
+| OBS integration | `src/draw-controller.{hpp,cpp}`, `src/draw-dock.{hpp,cpp}`, `src/plugin-main.cpp` | Module load/unload, dock registration and toolbar UI, frontend lifecycle events, scene source management, OBS hotkey registration/config, app-wide key filter |
+
+### Data model and history
+
+- `Stroke`: tool, packed color (`0xAABBGGRR`), thickness, opacity, points (`x`, `y`, `pressure`).
+- `Operation`: name plus `before`/`after` stroke snapshots for draw, erase, and clear. `DrawingEngine` keeps an applied-operation index; undo restores `before`, redo restores `after`, and a new operation truncates the redo tail.
+- Eraser: each eraser segment is a capsule; `eraseStrokesAlongCapsule` removes intervals inside the capsule from every stroke polyline and splits strokes into separate pieces where only part was erased. Erase gestures apply live per segment and commit a single undoable operation on release (no-op if nothing was touched).
+
+### Rendering notes
+
+- The source (`obs-draw-source`) uses `OBS_SOURCE_VIDEO | OBS_SOURCE_CUSTOM_DRAW` and renders with libobs' built-in `OBS_EFFECT_SOLID` / `SolidColored` technique, with per-vertex colors and alpha blending.
+- Strokes are stored in canvas pixel coordinates; the source reports the current base canvas width/height from `obs_get_video_info`, so the overlay fills the canvas at any output size.
+- Pen/highlighter strokes are built as a single triangle ribbon (miter joins) so semi-transparent highlighter strokes do not darken at overlaps.
+- Renderer caches committed stroke geometry on `committedVersion` changes and the in-progress stroke on `activeVersion` changes; dynamic vertex buffers grow geometrically and reuse their CPU/GPU storage. Active stroke scratch vectors are reused across mouse moves.
+
+## Keyboard shortcuts
+
+See [docs/KEYBOARD_SHORTCUTS.md](docs/KEYBOARD_SHORTCUTS.md) for defaults, registration details, persistence, and the macOS de-duplication strategy.
+
+## Known limitations / scope
+
+- Initial release targets macOS only. Core drawing engine and history are platform-independent; the input layer uses Qt and the OBS integration uses the OBS frontend API.
+- Drawings are not persisted across OBS restarts.
+- Pen pressure is stored on points but does not modulate thickness (thickness is set from the Size control).
+- Changing the base canvas resolution in OBS Settings does not rescale existing strokes; window/preview resizing and output scaling are handled.
+- Physical Intuos Pro hardware and live streaming were not exercised in this environment (see test checklist); tablet input uses Qt's `QTabletEvent` path and is also covered by mouse event handling for devices that emit mouse events.
+- Clear has no default shortcut; bind it in OBS **Settings → Hotkeys**.
+
+## Testing
+
+```bash
+ctest --test-dir build --output-on-failure
+```
+
+`tests/test_engine.cpp` covers draw/undo/redo history, redo truncation, erase splitting geometry, erase undo, clear undo, dots, and property preservation. See [TEST_CHECKLIST.md](TEST_CHECKLIST.md) for the manual/automated OBS verification checklist and results from the development session.
