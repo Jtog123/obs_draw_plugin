@@ -76,7 +76,7 @@ obs-draw.plugin/
 
 The overlay source (`OBS Draw Overlay`) is added to scenes only while there are drawings or a stroke is in progress. When all drawings are gone and no gesture is active, it is removed from scenes again; stale restored overlay items from previous runs are cleaned up on startup.
 
-**Conflict note:** if the older Exeldro "Draw" / OBS Draw Dock plugin is also installed, its floating dock window can overlap this toolbar and intercept clicks intended for Highlighter/Arrow/Eraser. Disable or remove that plugin when using OBS Draw (in this workspace its bundle was renamed to `draw-dock.disabled` in the OBS plugins directory).
+**Conflict note:** if the older Exeldro "Draw" / OBS Draw Dock plugin is also installed, its floating dock window can overlap this toolbar and intercept clicks intended for Highlighter/Arrow/Eraser, and it adds its own global draw source. Remove/disable that plugin when using OBS Draw (its bundle and `plugin_config` folder were deleted from this workspace's OBS user directory).
 
 ## Architecture
 

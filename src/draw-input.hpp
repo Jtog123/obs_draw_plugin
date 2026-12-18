@@ -71,6 +71,9 @@ public:
 	DrawInputFilter(QMainWindow *mainWindow, DrawInputTarget *target);
 
 	void setTarget(DrawInputTarget *target) { target_ = target; }
+	/* Events inside the plugin's own dock must reach the Qt widgets normally,
+	 * even when the floating dock visually overlaps the OBS preview. */
+	void setDockWidget(QWidget *dock);
 	void cancelActive()
 	{
 		active_ = false;
@@ -86,8 +89,10 @@ private:
 	bool handleMove(const QPointF &globalPos, float pressure);
 	bool handleRelease();
 	void updateCursorForPosition(const QPointF &globalPos);
+	bool isDockEvent(QObject *watched, const QPointF &globalPos) const;
 
 	PreviewMapper mapper_;
+	QPointer<QWidget> dock_;
 	DrawInputTarget *target_ = nullptr;
 	bool active_ = false;
 	bool activeIsTablet_ = false;

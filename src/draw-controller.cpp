@@ -469,6 +469,8 @@ void DrawController::onFrontendReady()
 	dock_ = new DrawDock(callbacks);
 	if (obs_frontend_add_dock_by_id(kDockId, kDockTitle, static_cast<void *>(dock_.data()))) {
 		dockAdded_ = true;
+		if (inputFilter_)
+			inputFilter_->setDockWidget(dock_.data());
 	} else {
 		blog(LOG_WARNING, "[obs-draw] failed to register dock");
 		delete dock_.data();

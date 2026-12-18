@@ -1,5 +1,6 @@
 #include "draw-input.hpp"
 
+#include <QApplication>
 #include <QComboBox>
 #include <QEvent>
 #include <QKeyEvent>
@@ -208,12 +209,69 @@ DrawInputFilter::DrawInputFilter(QMainWindow *mainWindow, DrawInputTarget *targe
 {
 }
 
-bool DrawInputFilter::eventFilter(QObject *, QEvent *event)
+void DrawInputFilter::setDockWidget(QWidget *dock)
+{
+	dock_ = dock;
+}
+
+bool DrawInputFilter::isDockEvent(QObject *watched, const QPointF &globalPos) const
+{
+	if (!dock_)
+		return false;
+
+	QWidget *preview = mapper_.previewWidget();
+	QWidget *dockWindow = dock_->window();
+	const bool dockSeparateWindow = preview && dockWindow && dockWindow != preview->window();
+
+	auto belongsToDock = [&](QWidget *widget) -> bool {
+		if (!widget)
+			return false;
+		if (widget == dock_ || dock_->isAncestorOf(widget))
+			return true;
+		if (dockSeparateWindow && widget->window() == dockWindow)
+			return true;
+		return false;
+	};
+
+	if (auto *widget = qobject_cast<QWidget *>(watched)) {
+		if (belongsToDock(widget))
+			return true;
+	}
+
+	QWidget *underCursor = QApplication::widgetAt(globalPos.toPoint());
+	return belongsToDock(underCursor);
+}
+
+bool DrawInputFilter::eventFilter(QObject *watched, QEvent *event)
 {
 	if (!target_ || !target_->drawingModeEnabled()) {
 		resetCursor();
 		return false;
 	}
+
+	/* Never intercept clicks/tablet events that belong to our own dock UI,
+	 * even when the floating dock sits on top of the preview widget. */
+	QPointF eventGlobalPos;
+	bool hasGlobalPos = false;
+	switch (event->type()) {
+	case QEvent::MouseButtonPress:
+	case QEvent::MouseButtonDblClick:
+	case QEvent::MouseMove:
+	case QEvent::MouseButtonRelease:
+		eventGlobalPos = static_cast<QMouseEvent *>(event)->globalPosition();
+		hasGlobalPos = true;
+		break;
+	case QEvent::TabletPress:
+	case QEvent::TabletMove:
+	case QEvent::TabletRelease:
+		eventGlobalPos = static_cast<QTabletEvent *>(event)->globalPosition();
+		hasGlobalPos = true;
+		break;
+	default:
+		break;
+	}
+	if (hasGlobalPos && isDockEvent(watched, eventGlobalPos))
+		return false;
 
 	switch (event->type()) {
 	case QEvent::MouseButtonPress:
