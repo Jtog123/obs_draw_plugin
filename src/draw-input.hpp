@@ -51,7 +51,6 @@ public:
 	bool refresh();
 	QWidget *previewWidget() const;
 	Mapping computeMapping() const;
-	bool mapGlobalToCanvas(const QPointF &globalPos, QPointF *canvas, bool *insidePreview, bool *insideCanvas) const;
 	float devicePixelRatio() const;
 
 	QPointF localToCanvas(const Mapping &mapping, const QPointF &local) const;
@@ -90,6 +89,7 @@ private:
 	bool handleRelease();
 	void updateCursorForPosition(const QPointF &globalPos);
 	bool isDockEvent(QObject *watched, const QPointF &globalPos) const;
+	bool isPreviewEventTarget(QObject *watched, const QPointF &globalPos) const;
 
 	PreviewMapper mapper_;
 	QPointer<QWidget> dock_;

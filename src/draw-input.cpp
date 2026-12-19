@@ -3,7 +3,6 @@
 #include <QApplication>
 #include <QComboBox>
 #include <QEvent>
-#include <QKeyEvent>
 #include <QMainWindow>
 #include <QMouseEvent>
 #include <QPainter>
@@ -170,40 +169,6 @@ QPointF PreviewMapper::localToCanvas(const Mapping &mapping, const QPointF &loca
 	return QPointF((px - mapping.previewX) / mapping.previewScale, (py - mapping.previewY) / mapping.previewScale);
 }
 
-bool PreviewMapper::mapGlobalToCanvas(const QPointF &globalPos, QPointF *canvas, bool *insidePreview,
-				      bool *insideCanvas) const
-{
-	if (insidePreview)
-		*insidePreview = false;
-	if (insideCanvas)
-		*insideCanvas = false;
-	if (!preview_)
-		return false;
-
-	QPointF local = preview_->mapFromGlobal(globalPos);
-	QRectF previewRect(0.0, 0.0, (double)preview_->width(), (double)preview_->height());
-	bool inPreview = previewRect.contains(local);
-	if (insidePreview)
-		*insidePreview = inPreview;
-	if (!inPreview)
-		return false;
-
-	Mapping mapping = computeMapping();
-	if (!mapping.valid)
-		return false;
-
-	QPointF canvasPos = localToCanvas(mapping, local);
-	if (canvas)
-		*canvas = canvasPos;
-
-	bool inCanvas = canvasPos.x() >= -1.0 && canvasPos.y() >= -1.0 &&
-			canvasPos.x() <= (double)mapping.canvasWidth + 1.0 &&
-			canvasPos.y() <= (double)mapping.canvasHeight + 1.0;
-	if (insideCanvas)
-		*insideCanvas = inCanvas;
-	return true;
-}
-
 DrawInputFilter::DrawInputFilter(QMainWindow *mainWindow, DrawInputTarget *target)
 	: mapper_(mainWindow), target_(target)
 {
@@ -240,6 +205,24 @@ bool DrawInputFilter::isDockEvent(QObject *watched, const QPointF &globalPos) co
 
 	QWidget *underCursor = QApplication::widgetAt(globalPos.toPoint());
 	return belongsToDock(underCursor);
+}
+
+bool DrawInputFilter::isPreviewEventTarget(QObject *watched, const QPointF &globalPos) const
+{
+	QWidget *preview = mapper_.previewWidget();
+	if (!preview)
+		return false;
+
+	auto belongsToPreview = [&](QWidget *widget) -> bool {
+		return widget && (widget == preview || preview->isAncestorOf(widget));
+	};
+
+	if (auto *widget = qobject_cast<QWidget *>(watched)) {
+		if (belongsToPreview(widget))
+			return true;
+	}
+
+	return belongsToPreview(QApplication::widgetAt(globalPos.toPoint()));
 }
 
 bool DrawInputFilter::eventFilter(QObject *watched, QEvent *event)
@@ -281,13 +264,15 @@ bool DrawInputFilter::eventFilter(QObject *watched, QEvent *event)
 			return false;
 		if (active_)
 			return true; /* ignore extra press during an active stroke */
+		if (!isPreviewEventTarget(watched, mouse->globalPosition()))
+			return false;
 		return handlePress(mouse->globalPosition(), 1.0f, false, false);
 	}
 	case QEvent::MouseMove: {
 		auto *mouse = static_cast<QMouseEvent *>(event);
 		if (active_ && !activeIsTablet_)
 			return handleMove(mouse->globalPosition(), 1.0f);
-		if (!active_)
+		if (!active_ && isPreviewEventTarget(watched, mouse->globalPosition()))
 			updateCursorForPosition(mouse->globalPosition());
 		return active_;
 	}
@@ -303,21 +288,32 @@ bool DrawInputFilter::eventFilter(QObject *watched, QEvent *event)
 	}
 	case QEvent::TabletPress: {
 		auto *tablet = static_cast<QTabletEvent *>(event);
-		if (active_)
+		if (active_) {
+			/* A tablet press arrived while a synthesized mouse
+			 * stroke was already in progress; let the tablet drive
+			 * the rest of the gesture. */
+			activeIsTablet_ = true;
 			return true;
+		}
+		if (!isPreviewEventTarget(watched, tablet->globalPosition()))
+			return false;
 		bool penEraser = tablet->pointerType() == QPointingDevice::PointerType::Eraser;
 		return handlePress(tablet->globalPosition(), (float)tablet->pressure(), penEraser, true);
 	}
 	case QEvent::TabletMove: {
 		auto *tablet = static_cast<QTabletEvent *>(event);
-		if (active_ && activeIsTablet_)
+		if (active_) {
+			activeIsTablet_ = true;
 			return handleMove(tablet->globalPosition(), (float)tablet->pressure());
-		if (!active_)
+		}
+		if (isPreviewEventTarget(watched, tablet->globalPosition()))
 			updateCursorForPosition(tablet->globalPosition());
-		return active_;
+		return false;
 	}
 	case QEvent::TabletRelease: {
-		if (!active_ || !activeIsTablet_)
+		if (!active_)
+			return false;
+		if (!activeIsTablet_)
 			return false;
 		return handleRelease();
 	}
@@ -346,7 +342,6 @@ void DrawInputFilter::refreshCursor()
 		resetCursor();
 		return;
 	}
-	mapper_.refresh();
 	updateCursorForPosition(QCursor::pos());
 }
 
@@ -437,33 +432,33 @@ void DrawInputFilter::updateCursorForPosition(const QPointF &globalPos)
 bool DrawInputFilter::handlePress(const QPointF &globalPos, float pressure, bool penEraser, bool isTablet)
 {
 	mapper_.refresh();
-
-	QPointF canvasPos;
-	bool insidePreview = false;
-	bool insideCanvas = false;
-	mapper_.mapGlobalToCanvas(globalPos, &canvasPos, &insidePreview, &insideCanvas);
-	{
-		QWidget *preview = mapper_.previewWidget();
-		PreviewMapper::Mapping m = mapper_.computeMapping();
-		QPointF local = preview ? preview->mapFromGlobal(globalPos) : QPointF();
-		blog(LOG_DEBUG,
-		     "[obs-draw] input global=(%.1f,%.1f) local=(%.1f,%.1f) previewPos=(%d,%d) previewSize=%dx%d dpr=%.2f "
-		     "map=(scale %.4f origin %.1f,%.1f canvas %ux%u) -> canvas=(%.2f,%.2f) inPreview=%d inCanvas=%d",
-		     globalPos.x(), globalPos.y(), local.x(), local.y(), preview ? preview->mapToGlobal(QPoint(0, 0)).x() : -1,
-		     preview ? preview->mapToGlobal(QPoint(0, 0)).y() : -1, preview ? preview->width() : 0,
-		     preview ? preview->height() : 0, mapper_.devicePixelRatio(), m.previewScale, m.previewX, m.previewY,
-		     m.canvasWidth, m.canvasHeight, canvasPos.x(), canvasPos.y(), insidePreview ? 1 : 0, insideCanvas ? 1 : 0);
-	}
-
-	if (!insidePreview)
+	QWidget *preview = mapper_.previewWidget();
+	PreviewMapper::Mapping mapping = mapper_.computeMapping();
+	if (!preview || !mapping.valid)
 		return false;
+
+	QPointF local = preview->mapFromGlobal(globalPos);
+	QRectF previewRect(0.0, 0.0, (double)preview->width(), (double)preview->height());
+	if (!previewRect.contains(local))
+		return false;
+
+	QPointF canvasPos = mapper_.localToCanvas(mapping, local);
+	const bool insideCanvas = canvasPos.x() >= -1.0 && canvasPos.y() >= -1.0 &&
+				  canvasPos.x() <= (double)mapping.canvasWidth + 1.0 &&
+				  canvasPos.y() <= (double)mapping.canvasHeight + 1.0;
+	blog(LOG_DEBUG,
+	     "[obs-draw] input global=(%.1f,%.1f) local=(%.1f,%.1f) previewPos=(%d,%d) previewSize=%dx%d dpr=%.2f "
+	     "map=(scale %.4f origin %.1f,%.1f canvas %ux%u) -> canvas=(%.2f,%.2f) inCanvas=%d",
+	     globalPos.x(), globalPos.y(), local.x(), local.y(), preview->mapToGlobal(QPoint(0, 0)).x(),
+	     preview->mapToGlobal(QPoint(0, 0)).y(), preview->width(), preview->height(), mapper_.devicePixelRatio(),
+	     mapping.previewScale, mapping.previewX, mapping.previewY, mapping.canvasWidth, mapping.canvasHeight,
+	     canvasPos.x(), canvasPos.y(), insideCanvas ? 1 : 0);
 
 	/* The press is over the OBS preview while drawing mode is enabled, so
 	 * swallow it even if it landed in the letterbox area. */
 	if (!insideCanvas)
 		return true;
 
-	PreviewMapper::Mapping mapping = mapper_.computeMapping();
 	float x = (float)std::clamp(canvasPos.x(), 0.0, (double)mapping.canvasWidth);
 	float y = (float)std::clamp(canvasPos.y(), 0.0, (double)mapping.canvasHeight);
 
@@ -500,9 +495,7 @@ bool DrawInputFilter::handleRelease()
 	if (!active_)
 		return false;
 	active_ = false;
-	bool wasTablet = activeIsTablet_;
 	activeIsTablet_ = false;
-	(void)wasTablet;
 	target_->inputRelease();
 	return true;
 }
